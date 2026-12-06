@@ -12,12 +12,14 @@ public sealed class UploadItem
     public required string Path { get; init; }
     public required string Name { get; init; }
     public long Size { get; init; }
-    public long FolderId { get; init; }
+    public long FolderId { get; set; }
+    public string RelativeDir { get; init; } = "";
     public UploadStatus Status { get; set; } = UploadStatus.Waiting;
     public long Sent { get; set; }
     public string? Error { get; set; }
+    public bool CancelRequested { get; set; }
     public double Percent => Size <= 0 ? 0 : Math.Min(100, Sent * 100.0 / Size);
-    public CancellationTokenSource Cts { get; } = new();
+    public CancellationTokenSource Cts { get; set; } = new();
 }
 
 public sealed class UploadQueue
@@ -26,6 +28,7 @@ public sealed class UploadQueue
     public const long ChunkThreshold = 80 * 1024 * 1024;
 
     private readonly CloudApi _api;
+    private readonly Dictionary<string, long> _dirCache = new();
     private bool _running;
 
     public event Action? Changed;
@@ -33,29 +36,60 @@ public sealed class UploadQueue
 
     public UploadQueue(CloudApi api) => _api = api;
 
-    public void Add(IEnumerable<string> files, long folderId)
+    public void Add(IEnumerable<string> paths, long folderId)
     {
-        foreach (var path in files)
+        foreach (var path in paths)
         {
-            try
-            {
-                var info = new FileInfo(path);
-                Items.Add(new UploadItem
-                {
-                    Path = path,
-                    Name = info.Name,
-                    Size = info.Length,
-                    FolderId = folderId,
-                });
-            }
-            catch (Exception ex)
-            {
-                // Нереальная ситуация, но файл мог исчезнуть между выбором и добавлением.
-                System.Diagnostics.Debug.WriteLine(ex.Message);
-            }
+            if (Directory.Exists(path)) AddDirectory(path, folderId);
+            else AddFile(path, folderId, "");
         }
         Changed?.Invoke();
         _ = RunAsync();
+    }
+
+    private void AddFile(string path, long folderId, string relativeDir)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            Items.Add(new UploadItem
+            {
+                Path = path,
+                Name = info.Name,
+                Size = info.Length,
+                FolderId = folderId,
+                RelativeDir = relativeDir,
+            });
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex.Message);
+        }
+    }
+
+    private void AddDirectory(string root, long folderId)
+    {
+        try
+        {
+            var parent = Path.GetDirectoryName(root) ?? root;
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (var file in Directory.EnumerateFiles(root, "*", options))
+            {
+                var dir = Path.GetDirectoryName(file) ?? parent;
+                var rel = Path.GetRelativePath(parent, dir);
+                if (rel == ".") rel = "";
+                AddFile(file, folderId, rel.Replace('\\', '/'));
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex.Message);
+        }
     }
 
     public async Task RunAsync(CancellationToken ct = default)
@@ -71,17 +105,19 @@ public sealed class UploadQueue
                 Changed?.Invoke();
                 try
                 {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, item.Cts.Token);
+                    item.FolderId = await EnsureRemoteDirAsync(item.FolderId, item.RelativeDir, linked.Token);
                     if (item.Size > ChunkThreshold)
-                        await UploadChunkedAsync(item, ct);
+                        await UploadChunkedAsync(item, linked.Token);
                     else
-                        await UploadSingleAsync(item, ct);
+                        await UploadSingleAsync(item, linked.Token);
                     item.Status = UploadStatus.Done;
                     item.Sent = item.Size;
                 }
                 catch (OperationCanceledException)
                 {
-                    item.Status = UploadStatus.Canceled;
-                    item.Error = "Отменено";
+                    item.Status = item.CancelRequested ? UploadStatus.Canceled : UploadStatus.Paused;
+                    item.Error = item.CancelRequested ? "Отменено" : "Пауза";
                 }
                 catch (Exception ex)
                 {
@@ -98,6 +134,7 @@ public sealed class UploadQueue
     {
         var item = Items.FirstOrDefault(i => i.Id == id);
         if (item == null) return;
+        item.CancelRequested = false;
         item.Cts.Cancel();
         if (item.Status == UploadStatus.Waiting) item.Status = UploadStatus.Paused;
         Changed?.Invoke();
@@ -107,6 +144,7 @@ public sealed class UploadQueue
     {
         var item = Items.FirstOrDefault(i => i.Id == id);
         if (item == null) return;
+        item.CancelRequested = true;
         item.Cts.Cancel();
         item.Status = UploadStatus.Canceled;
         Changed?.Invoke();
@@ -116,11 +154,49 @@ public sealed class UploadQueue
     {
         var item = Items.FirstOrDefault(i => i.Id == id);
         if (item == null) return;
+        item.Cts.Dispose();
+        item.Cts = new CancellationTokenSource();
+        item.CancelRequested = false;
         item.Status = UploadStatus.Waiting;
         item.Sent = 0;
         item.Error = null;
         Changed?.Invoke();
         _ = RunAsync();
+    }
+
+    private async Task<long> EnsureRemoteDirAsync(long parentId, string relativeDir, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(relativeDir)) return parentId;
+        var current = parentId;
+        var parts = relativeDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var pathKey = "";
+        foreach (var part in parts)
+        {
+            pathKey = pathKey.Length == 0 ? part : pathKey + "/" + part;
+            var key = current + ":" + pathKey;
+            if (_dirCache.TryGetValue(key, out var cached))
+            {
+                current = cached;
+                continue;
+            }
+            var items = await _api.ListAsync(current, ct: ct);
+            var existing = items.FirstOrDefault(i => i.IsDir && i.Name == part);
+            if (existing != null)
+            {
+                current = existing.Id;
+            }
+            else
+            {
+                var data = await _api.PostAsync("mkdir", new Dictionary<string, object?>
+                {
+                    ["parent_id"] = current,
+                    ["name"] = part,
+                }, ct);
+                current = data.GetProperty("item").GetProperty("id").GetInt64();
+            }
+            _dirCache[key] = current;
+        }
+        return current;
     }
 
     private async Task UploadSingleAsync(UploadItem item, CancellationToken ct)

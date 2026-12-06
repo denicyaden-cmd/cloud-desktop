@@ -4,6 +4,9 @@
     <UseWPF>false</UseWPF>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../CloudDesktop.Core/CloudDesktop.Core.csproj" />
   </ItemGroup>
 </Project>

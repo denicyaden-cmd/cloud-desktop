@@ -40,7 +40,15 @@ public partial class LoginWindow : Window
 
             var session = new SessionState { Server = server, Csrf = csrf };
             var api = new CloudApi(session, cookies);
-            await api.RefreshCsrfAsync();
+            try
+            {
+                await api.RefreshCsrfAsync();
+            }
+            catch
+            {
+                api.Dispose();
+                throw;
+            }
             new MainWindow(api, () => SessionStore.Clear()).Show();
             Close();
         }
@@ -61,10 +69,11 @@ public partial class LoginWindow : Window
             return;
         }
 
-        var session = new SessionState { Server = ServerBox.Text.Trim() };
-        var api = new CloudApi(session);
+        CloudApi? api = null;
         try
         {
+            var session = new SessionState { Server = ServerBox.Text.Trim() };
+            api = new CloudApi(session);
             await api.LoginAsync(login, password);
             SessionStore.Save(JsonSerializer.Serialize(new
             {
@@ -78,7 +87,7 @@ public partial class LoginWindow : Window
         }
         catch (Exception ex)
         {
-            api.Dispose();
+            api?.Dispose();
             Status.Text = ex.Message;
         }
     }

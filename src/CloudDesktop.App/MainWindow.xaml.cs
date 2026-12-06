@@ -102,18 +102,107 @@ public partial class MainWindow : Window
     private void Grid_DoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (FileGrid.SelectedItem is not FileRow row) return;
-        if (row.File.IsDir)
+        if (row.File.IsDir) Navigate(row.File.Id);
+        else _ = OpenFileAsync(row.File);
+    }
+
+    private void Navigate(long folderId)
+    {
+        _history.Push(_folderId);
+        _folderId = folderId;
+        _section = "files";
+        NavList.SelectedIndex = 0;
+        _ = LoadAsync();
+    }
+
+    private List<FileRow> SelectedRows() =>
+        FileGrid.SelectedItems.Cast<FileRow>().ToList();
+
+    private async void Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (FileGrid.SelectedItem is not FileRow row) return;
+        if (row.File.IsDir) Navigate(row.File.Id);
+        else await OpenFileAsync(row.File);
+    }
+
+    private async void Rename_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = SelectedRows();
+        if (rows.Count != 1) return;
+        var name = Prompt("Переименовать", rows[0].File.Name);
+        if (string.IsNullOrWhiteSpace(name)) return;
+        try
         {
-            _history.Push(_folderId);
-            _folderId = row.File.Id;
-            _section = "files";
-            NavList.SelectedIndex = 0;
-            _ = LoadAsync();
+            await _api.RenameAsync(rows[0].File.Id, name);
+            await LoadAsync();
         }
-        else
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private async void Trash_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = SelectedRows();
+        if (rows.Count == 0) return;
+        if (MessageBox.Show($"Поместить в корзину: {rows.Count}?", "Облако",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try
         {
-            _ = OpenFileAsync(row.File);
+            await _api.TrashAsync(rows.Select(r => r.File.Id));
+            await LoadAsync();
         }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private async void Restore_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = SelectedRows();
+        if (rows.Count == 0) return;
+        try
+        {
+            await _api.RestoreAsync(rows.Select(r => r.File.Id));
+            await LoadAsync();
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private async void Destroy_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = SelectedRows();
+        if (rows.Count == 0) return;
+        if (MessageBox.Show($"Удалить навсегда: {rows.Count}? Это необратимо.", "Облако",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            await _api.DestroyAsync(rows.Select(r => r.File.Id));
+            await LoadAsync();
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private void Properties_Click(object sender, RoutedEventArgs e)
+    {
+        if (FileGrid.SelectedItem is not FileRow row) return;
+        var f = row.File;
+        MessageBox.Show(
+            $"Имя: {f.Name}\nТип: {(f.IsDir ? "папка" : f.Mime ?? f.Ext ?? "файл")}\n" +
+            $"Размер: {(f.IsDir ? "—" : row.SizeText)}\nИзменён: {f.ModifiedAt}\nПуть: {f.Path}",
+            "Свойства", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+    }
+
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+        _queue.Add(paths, _folderId);
+        StatusText.Text = $"В очереди: {paths.Length}";
     }
 
     private async Task OpenFileAsync(CloudFile file)
@@ -174,7 +263,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(name)) return;
         try
         {
-            await _api.PostAsync("mkdir", new Dictionary<string, object?> { ["parent_id"] = _folderId, ["name"] = name });
+            await _api.MkdirAsync(_folderId, name);
             await LoadAsync();
         }
         catch (Exception ex) { StatusText.Text = ex.Message; }

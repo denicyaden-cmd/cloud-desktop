@@ -123,8 +123,19 @@ public sealed class CloudApi : IDisposable
         };
         if (args != null)
             foreach (var kv in args)
-                if (kv.Value != null)
+            {
+                if (kv.Value == null) continue;
+                if (kv.Value is System.Collections.IEnumerable en && kv.Value is not string)
+                {
+                    foreach (var item in en)
+                        if (item != null)
+                            form.Add(new(kv.Key + "[]", Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture)!));
+                }
+                else
+                {
                     form.Add(new(kv.Key, Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture)!));
+                }
+            }
 
         var r = await _http.PostAsync("/core/api.php", new FormUrlEncodedContent(form), ct);
         if (r.StatusCode == HttpStatusCode.Forbidden)
@@ -170,6 +181,23 @@ public sealed class CloudApi : IDisposable
         var file = data.GetProperty("file");
         return file.TryGetProperty("raw", out var raw) ? raw.GetString() ?? "" : "";
     }
+
+    public Task MkdirAsync(long parentId, string name, CancellationToken ct = default) =>
+        PostAsync("mkdir", new Dictionary<string, object?> { ["parent_id"] = parentId, ["name"] = name }, ct);
+
+    public Task RenameAsync(long id, string name, CancellationToken ct = default) =>
+        PostAsync("rename", new Dictionary<string, object?> { ["id"] = id, ["name"] = name }, ct);
+
+    public Task TrashAsync(IEnumerable<long> ids, CancellationToken ct = default) =>
+        PostAsync("delete", new Dictionary<string, object?> { ["ids"] = ids.ToArray() }, ct);
+
+    public Task RestoreAsync(IEnumerable<long> ids, CancellationToken ct = default) =>
+        PostAsync("restore", new Dictionary<string, object?> { ["ids"] = ids.ToArray() }, ct);
+
+    public Task DestroyAsync(IEnumerable<long> ids, CancellationToken ct = default) =>
+        PostAsync("destroy", new Dictionary<string, object?> { ["ids"] = ids.ToArray() }, ct);
+
+    public Task<JsonElement> QuotaAsync(CancellationToken ct = default) => GetAsync("quota", ct: ct);
 
     public HttpClient Http => _http;
 
