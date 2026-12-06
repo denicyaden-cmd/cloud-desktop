@@ -6,6 +6,7 @@
     <RootNamespace>CloudDesktop.App</RootNamespace>
     <AssemblyName>CloudDesktop</AssemblyName>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
