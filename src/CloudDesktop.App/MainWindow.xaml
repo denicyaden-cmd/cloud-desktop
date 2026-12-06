@@ -1,0 +1,57 @@
+<Window x:Class="CloudDesktop.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Облако ChDV" Height="640" Width="1000"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ToolBar>
+            <Button Content="Назад" Click="Back_Click" IsEnabled="False" x:Name="BackButton"/>
+            <Button Content="Обновить" Click="Refresh_Click"/>
+            <Button Content="Загрузить" Click="Upload_Click" Style="{StaticResource PrimaryButton}"/>
+            <Button Content="Скачать" Click="Download_Click"/>
+            <Button Content="Новая папка" Click="Mkdir_Click"/>
+            <Separator/>
+            <TextBlock Text="Поиск:" VerticalAlignment="Center" Margin="6,0,4,0"/>
+            <TextBox Width="180" x:Name="SearchBox" KeyDown="Search_KeyDown"/>
+            <Separator/>
+            <TextBlock Text="{Binding QuotaText}" VerticalAlignment="Center" Margin="8,0"/>
+        </ToolBar>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="180"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ListBox x:Name="NavList" SelectionChanged="Nav_SelectionChanged">
+                <ListBoxItem Content="Мои файлы" IsSelected="True"/>
+                <ListBoxItem Content="Недавние"/>
+                <ListBoxItem Content="Фото"/>
+                <ListBoxItem Content="Документы"/>
+                <ListBoxItem Content="Доступные мне"/>
+                <ListBoxItem Content="Корзина"/>
+            </ListBox>
+
+            <DataGrid Grid.Column="1" x:Name="Grid" AutoGenerateColumns="False"
+                      IsReadOnly="True" SelectionMode="Extended"
+                      MouseDoubleClick="Grid_DoubleClick" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="*"/>
+                    <DataGridTextColumn Header="Размер" Binding="{Binding SizeText}" Width="100"/>
+                    <DataGridTextColumn Header="Изменён" Binding="{Binding ModifiedAt}" Width="150"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <StatusBar Grid.Row="2">
+            <TextBlock x:Name="StatusText" Text="Готово"/>
+            <ProgressBar x:Name="Progress" Width="160" Height="12" Minimum="0" Maximum="100"/>
+            <TextBlock x:Name="ProgressText"/>
+        </StatusBar>
+    </Grid>
+</Window>

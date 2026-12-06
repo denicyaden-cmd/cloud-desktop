@@ -1,0 +1,189 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using CloudDesktop.Core;
+
+namespace CloudDesktop.App;
+
+public sealed class FileRow
+{
+    public CloudFile File { get; }
+    public FileRow(CloudFile file) => File = file;
+    public string Name => (File.IsDir ? "📁 " : "") + File.Name;
+    public string SizeText => File.IsDir ? "" : FormatSize(File.Size);
+    public string ModifiedAt => File.ModifiedAt ?? "";
+    private static string FormatSize(long size)
+    {
+        if (size < 1024) return $"{size} Б";
+        if (size < 1024 * 1024) return $"{size / 1024.0:F1} КБ";
+        if (size < 1024L * 1024 * 1024) return $"{size / 1048576.0:F1} МБ";
+        return $"{size / 1073741824.0:F2} ГБ";
+    }
+}
+
+public partial class MainWindow : Window
+{
+    private readonly CloudApi _api;
+    private readonly UploadQueue _queue;
+    private readonly DownloadService _downloads;
+    private readonly Action _resetSession;
+    private readonly Stack<long> _history = new();
+    private long _folderId;
+    private string _section = "files";
+
+    public string QuotaText => "";
+
+    public MainWindow(CloudApi api, Action resetSession)
+    {
+        InitializeComponent();
+        _api = api;
+        _resetSession = resetSession;
+        _queue = new UploadQueue(api);
+        _downloads = new DownloadService(api);
+        _queue.Changed += () => Dispatcher.Invoke(UpdateProgress);
+        Loaded += async (_, _) => await LoadAsync();
+        Closing += (_, e) =>
+        {
+            if (_queue.Items.Any(i => i.Status is UploadStatus.Running or UploadStatus.Waiting))
+                if (MessageBox.Show("Идёт загрузка. Закрыть и остановить её?", "Облако",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    e.Cancel = true;
+        };
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            StatusText.Text = "Загрузка…";
+            var files = _section switch
+            {
+                "recent" => await _api.ListAsync(0, "date", "desc"),
+                "photos" => (await _api.GetAsync("library", new Dictionary<string, object?> { ["kind"] = "photo" }))
+                    .GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
+                "docs" => (await _api.GetAsync("library", new Dictionary<string, object?> { ["kind"] = "doc" }))
+                    .GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
+                "shared" => (await _api.GetAsync("shared_in")).GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
+                "trash" => (await _api.GetAsync("trash")).GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
+                _ => await _api.ListAsync(_folderId, SearchBox.Text.Length > 0 ? "name" : "name", "asc",
+                    SearchBox.Text.Length > 0 ? SearchBox.Text : null),
+            };
+            Grid.ItemsSource = files.Select(f => new FileRow(f)).ToList();
+            BackButton.IsEnabled = _history.Count > 0;
+            StatusText.Text = $"{files.Count} объектов";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
+            if (ex is ApiException { Status: System.Net.HttpStatusCode.Unauthorized })
+            {
+                _resetSession();
+                new LoginWindow().Show();
+                Close();
+            }
+        }
+    }
+
+    private void Nav_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (NavList.SelectedIndex < 0) return;
+        _section = NavList.SelectedIndex switch
+        {
+            0 => "files", 1 => "recent", 2 => "photos", 3 => "docs", 4 => "shared", 5 => "trash", _ => "files",
+        };
+        if (_section == "files") _folderId = 0;
+        _ = LoadAsync();
+    }
+
+    private void Grid_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (Grid.SelectedItem is not FileRow row) return;
+        if (row.File.IsDir)
+        {
+            _history.Push(_folderId);
+            _folderId = row.File.Id;
+            _section = "files";
+            NavList.SelectedIndex = 0;
+            _ = LoadAsync();
+        }
+        else
+        {
+            _ = OpenFileAsync(row.File);
+        }
+    }
+
+    private async Task OpenFileAsync(CloudFile file)
+    {
+        try
+        {
+            var url = string.IsNullOrEmpty(file.Raw) ? await _api.DownloadUrlAsync(file.Id) : file.Raw;
+            if (!string.IsNullOrEmpty(url))
+            {
+                var full = url.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                    ? url : new Uri(new Uri(_api.Session.Server), url).ToString();
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(full) { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private void Back_Click(object sender, RoutedEventArgs e)
+    {
+        if (_history.Count == 0) return;
+        _folderId = _history.Pop();
+        _ = LoadAsync();
+    }
+
+    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = LoadAsync();
+
+    private void Search_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { _section = "files"; _ = LoadAsync(); }
+    }
+
+    private async void Upload_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Выберите файлы" };
+        if (dlg.ShowDialog() != true) return;
+        _queue.Add(dlg.FileNames, _folderId);
+        StatusText.Text = $"В очереди: {dlg.FileNames.Length}";
+        await Task.CompletedTask;
+    }
+
+    private async void Download_Click(object sender, RoutedEventArgs e)
+    {
+        if (Grid.SelectedItem is not FileRow row || row.File.IsDir) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog { FileName = row.File.Name, Title = "Сохранить как" };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            StatusText.Text = "Скачивание…";
+            await _downloads.DownloadAsync(row.File, dlg.FileName,
+                new Progress<long>(n => Dispatcher.Invoke(() => StatusText.Text = $"Скачано {n / 1048576.0:F1} МБ")));
+            StatusText.Text = "Готово: " + dlg.FileName;
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private async void Mkdir_Click(object sender, RoutedEventArgs e)
+    {
+        var name = Microsoft.VisualBasic.Interaction.InputBox("Имя папки", "Новая папка", "Новая папка");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        try
+        {
+            await _api.PostAsync("mkdir", new Dictionary<string, object?> { ["parent_id"] = _folderId, ["name"] = name });
+            await LoadAsync();
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private void UpdateProgress()
+    {
+        var active = _queue.Items.Where(i => i.Status is UploadStatus.Running or UploadStatus.Waiting).ToList();
+        if (active.Count == 0) { Progress.Value = 0; ProgressText.Text = ""; return; }
+        var avg = active.Average(i => i.Percent);
+        Progress.Value = avg;
+        ProgressText.Text = $"Загрузка {active.Count}: {avg:F0}%";
+    }
+}

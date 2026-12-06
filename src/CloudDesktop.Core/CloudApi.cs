@@ -1,0 +1,177 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace CloudDesktop.Core;
+
+public sealed class ApiException : Exception
+{
+    public HttpStatusCode Status { get; }
+    public ApiException(string message, HttpStatusCode status = 0) : base(message) => Status = status;
+}
+
+public sealed class SessionState
+{
+    public string Server { get; set; } = "https://cherfam.ru";
+    public string Csrf { get; set; } = "";
+    public string Login { get; set; } = "";
+    public bool IsAuthenticated => !string.IsNullOrEmpty(Csrf);
+}
+
+public sealed class CloudApi : IDisposable
+{
+    private readonly HttpClient _http;
+    private readonly CookieContainer _cookies;
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    public SessionState Session { get; }
+
+    public CloudApi(SessionState? session = null, string? cookieHeader = null)
+    {
+        Session = session ?? new SessionState();
+        _cookies = new CookieContainer();
+        var handler = new SocketsHttpHandler { CookieContainer = _cookies, UseCookies = true };
+        _http = new HttpClient(handler) { BaseAddress = new Uri(Session.Server) };
+        _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (!string.IsNullOrEmpty(cookieHeader))
+        {
+            foreach (var part in cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var kv = part.Split('=', 2);
+                if (kv.Length == 2)
+                    _cookies.Add(new Cookie(kv[0].Trim(), kv[1].Trim(), "/", new Uri(Session.Server).Host));
+            }
+        }
+    }
+
+    public string CookieHeader => string.Join("; ", _cookies.GetCookies(new Uri(Session.Server))
+        .Cast<Cookie>().Select(c => $"{c.Name}={c.Value}"));
+
+    public void SetServer(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != "https")
+            throw new ApiException("Адрес сервера должен быть HTTPS");
+        Session.Server = url.TrimEnd('/');
+        _http.BaseAddress = new Uri(Session.Server);
+    }
+
+    public async Task LoginAsync(string login, string password, CancellationToken ct = default)
+    {
+        var loginPage = await _http.GetAsync("/core/login.php?next=/d/", ct);
+        loginPage.EnsureSuccessStatusCode();
+        var html = await loginPage.Content.ReadAsStringAsync(ct);
+        var csrf = Regex.Match(html, @"name=""_csrf""\s+value=""([^""]+)""", RegexOptions.IgnoreCase);
+        if (!csrf.Success)
+            csrf = Regex.Match(html, @"value=""([^""]+)""\s+name=""_csrf""", RegexOptions.IgnoreCase);
+        if (!csrf.Success) throw new ApiException("Не удалось получить CSRF страницы входа");
+
+        var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["_csrf"] = csrf.Groups[1].Value,
+            ["login"] = login,
+            ["password"] = password,
+            ["next"] = "/d/",
+        });
+        var response = await _http.PostAsync("/core/login.php", form, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (body.Contains("name=\"_csrf\"", StringComparison.OrdinalIgnoreCase) &&
+            (body.Contains("Неверный", StringComparison.OrdinalIgnoreCase) ||
+             body.Contains("ошибк", StringComparison.OrdinalIgnoreCase)))
+            throw new ApiException("Неверный логин или пароль");
+
+        await RefreshCsrfAsync(ct);
+        Session.Login = login;
+    }
+
+    public async Task RefreshCsrfAsync(CancellationToken ct = default)
+    {
+        var page = await _http.GetAsync("/d/index.php", ct);
+        if (page.StatusCode == HttpStatusCode.Unauthorized || page.StatusCode == HttpStatusCode.Found)
+            throw new ApiException("Нужен вход", HttpStatusCode.Unauthorized);
+        var html = await page.Content.ReadAsStringAsync(ct);
+        var m = Regex.Match(html, @"csrf:\s*""([^""]+)""");
+        if (!m.Success) throw new ApiException("Не удалось получить CSRF API");
+        Session.Csrf = m.Groups[1].Value;
+    }
+
+    public async Task<JsonElement> GetAsync(string action, IDictionary<string, object?>? args = null, CancellationToken ct = default)
+    {
+        var query = new StringBuilder("action=").Append(Uri.EscapeDataString(action));
+        if (args != null)
+            foreach (var kv in args)
+                if (kv.Value != null)
+                    query.Append('&').Append(Uri.EscapeDataString(kv.Key)).Append('=')
+                         .Append(Uri.EscapeDataString(Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture)!));
+
+        var r = await _http.GetAsync($"/core/api.php?{query}", ct);
+        var doc = await ReadJsonAsync(r, ct);
+        EnsureOk(doc);
+        return doc.GetProperty("data");
+    }
+
+    public async Task<JsonElement> PostAsync(string action, IDictionary<string, object?>? args = null, CancellationToken ct = default)
+    {
+        var form = new List<KeyValuePair<string, string>>
+        {
+            new("action", action),
+            new("_csrf", Session.Csrf),
+        };
+        if (args != null)
+            foreach (var kv in args)
+                if (kv.Value != null)
+                    form.Add(new(kv.Key, Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture)!));
+
+        var r = await _http.PostAsync("/core/api.php", new FormUrlEncodedContent(form), ct);
+        if (r.StatusCode == HttpStatusCode.Forbidden)
+        {
+            await RefreshCsrfAsync(ct);
+            form[1] = new("_csrf", Session.Csrf);
+            r = await _http.PostAsync("/core/api.php", new FormUrlEncodedContent(form), ct);
+        }
+        var doc = await ReadJsonAsync(r, ct);
+        EnsureOk(doc);
+        return doc.GetProperty("data");
+    }
+
+    private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage r, CancellationToken ct)
+    {
+        var text = await r.Content.ReadAsStringAsync(ct);
+        try { return JsonDocument.Parse(text).RootElement.Clone(); }
+        catch { throw new ApiException($"Сервер ответил не так (HTTP {(int)r.StatusCode})", r.StatusCode); }
+    }
+
+    private static void EnsureOk(JsonElement doc)
+    {
+        if (!doc.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+        {
+            var error = doc.TryGetProperty("error", out var e) ? e.GetString() : "Ошибка";
+            throw new ApiException(error ?? "Ошибка");
+        }
+    }
+
+    public async Task<List<CloudFile>> ListAsync(long folderId = 0, string sort = "name", string dir = "asc", string? q = null, CancellationToken ct = default)
+    {
+        var data = await GetAsync("list", new Dictionary<string, object?>
+        {
+            ["folder_id"] = folderId, ["sort"] = sort, ["dir"] = dir, ["q"] = q,
+        }, ct);
+        if (!data.TryGetProperty("items", out var items)) return new();
+        return items.Deserialize<List<CloudFile>>(JsonOpts) ?? new();
+    }
+
+    public async Task<string> DownloadUrlAsync(long id, CancellationToken ct = default)
+    {
+        var data = await GetAsync("preview", new Dictionary<string, object?> { ["id"] = id }, ct);
+        var file = data.GetProperty("file");
+        return file.TryGetProperty("raw", out var raw) ? raw.GetString() ?? "" : "";
+    }
+
+    public HttpClient Http => _http;
+
+    public void Dispose() => _http.Dispose();
+}

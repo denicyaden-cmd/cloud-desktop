@@ -1,0 +1,47 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore CloudDesktop.sln
+
+      - name: Publish
+        run: dotnet publish src/CloudDesktop.App/CloudDesktop.App.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          "value=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          $name = "CloudDesktop-$($env:VER)-win-x64.zip"
+          Compress-Archive -Path publish/* -DestinationPath $name
+          Get-FileHash $name -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $name" } | Out-File "$name.sha256"
+          "ASSET=$name" >> $env:GITHUB_ENV
+        env:
+          VER: ${{ steps.ver.outputs.value }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-desktop-win-x64
+          path: |
+            CloudDesktop-*.zip
+            CloudDesktop-*.sha256
