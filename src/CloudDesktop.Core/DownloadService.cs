@@ -64,8 +64,11 @@ public sealed class DownloadService
         var partPath = targetPath + ".part";
         if (File.Exists(partPath)) File.Delete(partPath);
 
-        using var response = await _api.Http.PostAsync("/core/download-zip.php",
-            new FormUrlEncodedContent(form), HttpCompletionOption.ResponseHeadersRead, ct);
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/core/download-zip.php")
+        {
+            Content = new FormUrlEncodedContent(form),
+        };
+        using var response = await _api.Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
         {
             var text = await response.Content.ReadAsStringAsync(ct);
