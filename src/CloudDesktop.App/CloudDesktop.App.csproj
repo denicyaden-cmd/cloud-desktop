@@ -10,12 +10,6 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../CloudDesktop.Core/CloudDesktop.Core.csproj" />
     <ProjectReference Include="../CloudDesktop.Platform/CloudDesktop.Platform.csproj" />
   </ItemGroup>

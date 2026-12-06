@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -41,8 +42,10 @@ public partial class MainWindow : Window
         _resetSession = resetSession;
         _queue = new UploadQueue(api);
         _downloads = new DownloadService(api);
+        DataContext = this;
         _queue.Changed += () => Dispatcher.Invoke(UpdateProgress);
         Loaded += async (_, _) => await LoadAsync();
+        Closed += (_, _) => _api.Dispose();
         Closing += (_, e) =>
         {
             if (_queue.Items.Any(i => i.Status is UploadStatus.Running or UploadStatus.Waiting))
@@ -60,16 +63,16 @@ public partial class MainWindow : Window
             var files = _section switch
             {
                 "recent" => await _api.ListAsync(0, "date", "desc"),
-                "photos" => (await _api.GetAsync("library", new Dictionary<string, object?> { ["kind"] = "photo" }))
+                "photos" => (await _api.GetAsync("library", new Dictionary<string, object?> { ["kind"] = "media" }))
                     .GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
-                "docs" => (await _api.GetAsync("library", new Dictionary<string, object?> { ["kind"] = "doc" }))
+                "docs" => (await _api.GetAsync("library", new Dictionary<string, object?> { ["kind"] = "docs" }))
                     .GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
                 "shared" => (await _api.GetAsync("shared_in")).GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
                 "trash" => (await _api.GetAsync("trash")).GetProperty("items").Deserialize<List<CloudFile>>() ?? new(),
-                _ => await _api.ListAsync(_folderId, SearchBox.Text.Length > 0 ? "name" : "name", "asc",
+                _ => await _api.ListAsync(_folderId, "name", "asc",
                     SearchBox.Text.Length > 0 ? SearchBox.Text : null),
             };
-            Grid.ItemsSource = files.Select(f => new FileRow(f)).ToList();
+            FileGrid.ItemsSource = files.Select(f => new FileRow(f)).ToList();
             BackButton.IsEnabled = _history.Count > 0;
             StatusText.Text = $"{files.Count} объектов";
         }
@@ -87,7 +90,7 @@ public partial class MainWindow : Window
 
     private void Nav_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (NavList.SelectedIndex < 0) return;
+        if (_api == null || NavList.SelectedIndex < 0) return;
         _section = NavList.SelectedIndex switch
         {
             0 => "files", 1 => "recent", 2 => "photos", 3 => "docs", 4 => "shared", 5 => "trash", _ => "files",
@@ -98,7 +101,7 @@ public partial class MainWindow : Window
 
     private void Grid_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (Grid.SelectedItem is not FileRow row) return;
+        if (FileGrid.SelectedItem is not FileRow row) return;
         if (row.File.IsDir)
         {
             _history.Push(_folderId);
@@ -142,18 +145,17 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter) { _section = "files"; _ = LoadAsync(); }
     }
 
-    private async void Upload_Click(object sender, RoutedEventArgs e)
+    private void Upload_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Выберите файлы" };
         if (dlg.ShowDialog() != true) return;
         _queue.Add(dlg.FileNames, _folderId);
         StatusText.Text = $"В очереди: {dlg.FileNames.Length}";
-        await Task.CompletedTask;
     }
 
     private async void Download_Click(object sender, RoutedEventArgs e)
     {
-        if (Grid.SelectedItem is not FileRow row || row.File.IsDir) return;
+        if (FileGrid.SelectedItem is not FileRow row || row.File.IsDir) return;
         var dlg = new Microsoft.Win32.SaveFileDialog { FileName = row.File.Name, Title = "Сохранить как" };
         if (dlg.ShowDialog() != true) return;
         try
@@ -168,7 +170,7 @@ public partial class MainWindow : Window
 
     private async void Mkdir_Click(object sender, RoutedEventArgs e)
     {
-        var name = Microsoft.VisualBasic.Interaction.InputBox("Имя папки", "Новая папка", "Новая папка");
+        var name = Prompt("Новая папка", "Новая папка");
         if (string.IsNullOrWhiteSpace(name)) return;
         try
         {
@@ -176,6 +178,32 @@ public partial class MainWindow : Window
             await LoadAsync();
         }
         catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private static string? Prompt(string title, string initial)
+    {
+        var win = new Window
+        {
+            Title = title,
+            Width = 360,
+            Height = 150,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+        };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        var box = new TextBox { Text = initial, Height = 28, Margin = new Thickness(0, 0, 0, 12) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = "OK", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
+        var cancel = new Button { Content = "Отмена", Width = 80, IsCancel = true };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(box);
+        panel.Children.Add(buttons);
+        win.Content = panel;
+        string? result = null;
+        ok.Click += (_, _) => { result = box.Text; win.Close(); };
+        win.ShowDialog();
+        return string.IsNullOrWhiteSpace(result) ? null : result.Trim();
     }
 
     private void UpdateProgress()

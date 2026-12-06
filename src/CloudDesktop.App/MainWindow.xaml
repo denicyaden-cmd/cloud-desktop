@@ -37,7 +37,7 @@
                 <ListBoxItem Content="Корзина"/>
             </ListBox>
 
-            <DataGrid Grid.Column="1" x:Name="Grid" AutoGenerateColumns="False"
+            <DataGrid Grid.Column="1" x:Name="FileGrid" AutoGenerateColumns="False"
                       IsReadOnly="True" SelectionMode="Extended"
                       MouseDoubleClick="Grid_DoubleClick" HeadersVisibility="Column">
                 <DataGrid.Columns>

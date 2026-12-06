@@ -22,6 +22,32 @@ public partial class LoginWindow : Window
             }
             catch { /* повреждённая сессия — просто игнорируем */ }
         }
+        Loaded += async (_, _) => await TryRestoreAsync();
+    }
+
+    private async Task TryRestoreAsync()
+    {
+        var saved = SessionStore.Load();
+        if (string.IsNullOrEmpty(saved)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(saved);
+            var root = doc.RootElement;
+            var server = root.TryGetProperty("server", out var s) ? s.GetString() : null;
+            var cookies = root.TryGetProperty("cookies", out var c) ? c.GetString() : null;
+            var csrf = root.TryGetProperty("csrf", out var t) ? t.GetString() : null;
+            if (string.IsNullOrEmpty(server) || string.IsNullOrEmpty(cookies) || string.IsNullOrEmpty(csrf)) return;
+
+            var session = new SessionState { Server = server, Csrf = csrf };
+            var api = new CloudApi(session, cookies);
+            await api.RefreshCsrfAsync();
+            new MainWindow(api, () => SessionStore.Clear()).Show();
+            Close();
+        }
+        catch
+        {
+            /* сессия истекла — остаёмся на форме входа */
+        }
     }
 
     private async void OnLogin(object sender, RoutedEventArgs e)
@@ -36,7 +62,7 @@ public partial class LoginWindow : Window
         }
 
         var session = new SessionState { Server = ServerBox.Text.Trim() };
-        using var api = new CloudApi(session);
+        var api = new CloudApi(session);
         try
         {
             await api.LoginAsync(login, password);
@@ -47,11 +73,12 @@ public partial class LoginWindow : Window
                 csrf = session.Csrf,
                 cookies = api.CookieHeader,
             }));
-            new MainWindow(api, resetSession: () => SessionStore.Clear()).Show();
+            new MainWindow(api, () => SessionStore.Clear()).Show();
             Close();
         }
         catch (Exception ex)
         {
+            api.Dispose();
             Status.Text = ex.Message;
         }
     }

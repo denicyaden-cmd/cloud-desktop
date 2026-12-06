@@ -1,7 +1,6 @@
 <Project>
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -9,6 +8,5 @@
     <Company>ChDV</Company>
     <Product>CloudDesktop</Product>
     <Version>0.1.0</Version>
-    <ApplicationIcon>../build/icon.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>
