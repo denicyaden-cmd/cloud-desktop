@@ -1,11 +1,12 @@
 <Window x:Class="CloudDesktop.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Облако ChDV" Height="640" Width="1000"
+        Title="Облако ChDV" Height="700" Width="1080"
         WindowStartupLocation="CenterScreen"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop">
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -17,14 +18,22 @@
             <Button Content="Загрузить" Click="Upload_Click" Style="{StaticResource PrimaryButton}"/>
             <Button Content="Скачать" Click="Download_Click"/>
             <Button Content="Новая папка" Click="Mkdir_Click"/>
+            <Button Content="Очистить корзину" Click="EmptyTrash_Click" x:Name="EmptyTrashButton" Visibility="Collapsed"/>
             <Separator/>
             <TextBlock Text="Поиск:" VerticalAlignment="Center" Margin="6,0,4,0"/>
             <TextBox Width="180" x:Name="SearchBox" KeyDown="Search_KeyDown"/>
             <Separator/>
-            <TextBlock Text="{Binding QuotaText}" VerticalAlignment="Center" Margin="8,0"/>
+            <Button Content="Загрузки" Click="Uploads_Click"/>
+            <Button Content="Настройки" Click="Settings_Click"/>
+            <Separator/>
+            <TextBlock Text="{Binding QuotaText}" VerticalAlignment="Center" Margin="8,0" Foreground="#4a5568"/>
         </ToolBar>
 
-        <Grid Grid.Row="1">
+        <Border Grid.Row="1" Background="#edf2f7" Padding="8,4">
+            <TextBlock x:Name="PathText" Text="Мои файлы" Foreground="#4a5568" TextTrimming="CharacterEllipsis"/>
+        </Border>
+
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="180"/>
                 <ColumnDefinition Width="*"/>
@@ -34,19 +43,28 @@
                 <ListBoxItem Content="Недавние"/>
                 <ListBoxItem Content="Фото"/>
                 <ListBoxItem Content="Документы"/>
+                <ListBoxItem Content="Избранное"/>
                 <ListBoxItem Content="Доступные мне"/>
                 <ListBoxItem Content="Корзина"/>
             </ListBox>
 
             <DataGrid Grid.Column="1" x:Name="FileGrid" AutoGenerateColumns="False"
                       IsReadOnly="True" SelectionMode="Extended"
-                      MouseDoubleClick="Grid_DoubleClick" HeadersVisibility="Column">
+                      MouseDoubleClick="Grid_DoubleClick" HeadersVisibility="Column"
+                      GridLinesVisibility="Horizontal" AlternatingRowBackground="#f7fafc">
                 <DataGrid.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Открыть" Click="Open_Click"/>
+                        <MenuItem Header="Просмотр" Click="Preview_Click"/>
                         <MenuItem Header="Скачать" Click="Download_Click"/>
+                        <MenuItem Header="Скачать папкой (ZIP)" Click="DownloadZip_Click"/>
                         <Separator/>
                         <MenuItem Header="Переименовать" Click="Rename_Click"/>
+                        <MenuItem Header="Переместить…" Click="Move_Click"/>
+                        <MenuItem Header="Копировать…" Click="Copy_Click"/>
+                        <MenuItem Header="Доступ…" Click="Share_Click"/>
+                        <MenuItem Header="В избранное / из избранного" Click="Favorite_Click"/>
+                        <Separator/>
                         <MenuItem Header="В корзину" Click="Trash_Click"/>
                         <MenuItem Header="Восстановить" Click="Restore_Click"/>
                         <MenuItem Header="Удалить навсегда" Click="Destroy_Click"/>
@@ -58,12 +76,14 @@
                     <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="*"/>
                     <DataGridTextColumn Header="Размер" Binding="{Binding SizeText}" Width="100"/>
                     <DataGridTextColumn Header="Изменён" Binding="{Binding ModifiedAt}" Width="150"/>
+                    <DataGridTextColumn Header="Владелец" Binding="{Binding Owner}" Width="120"/>
                 </DataGrid.Columns>
             </DataGrid>
         </Grid>
 
-        <StatusBar Grid.Row="2">
+        <StatusBar Grid.Row="3">
             <TextBlock x:Name="StatusText" Text="Готово"/>
+            <Separator/>
             <ProgressBar x:Name="Progress" Width="160" Height="12" Minimum="0" Maximum="100"/>
             <TextBlock x:Name="ProgressText"/>
         </StatusBar>

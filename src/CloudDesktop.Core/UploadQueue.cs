@@ -20,6 +20,22 @@ public sealed class UploadItem
     public bool CancelRequested { get; set; }
     public double Percent => Size <= 0 ? 0 : Math.Min(100, Sent * 100.0 / Size);
     public CancellationTokenSource Cts { get; set; } = new();
+
+    public string SizeText => Size < 1024 ? $"{Size} Б"
+        : Size < 1048576 ? $"{Size / 1024.0:F1} КБ"
+        : Size < 1073741824 ? $"{Size / 1048576.0:F1} МБ"
+        : $"{Size / 1073741824.0:F2} ГБ";
+    public string PercentText => Status == UploadStatus.Done ? "100%" : $"{Percent:F0}%";
+    public string StatusText => Status switch
+    {
+        UploadStatus.Waiting => "В очереди",
+        UploadStatus.Running => "Загрузка",
+        UploadStatus.Paused => "Пауза",
+        UploadStatus.Done => "Готово",
+        UploadStatus.Error => "Ошибка",
+        UploadStatus.Canceled => "Отменено",
+        _ => "",
+    };
 }
 
 public sealed class UploadQueue
@@ -162,6 +178,23 @@ public sealed class UploadQueue
         item.Error = null;
         Changed?.Invoke();
         _ = RunAsync();
+    }
+
+    public void ClearFinished()
+    {
+        Items.RemoveAll(i => i.Status is UploadStatus.Done or UploadStatus.Canceled);
+        Changed?.Invoke();
+    }
+
+    public void CancelAll()
+    {
+        foreach (var item in Items.Where(i => i.Status is UploadStatus.Waiting or UploadStatus.Running or UploadStatus.Paused))
+        {
+            item.CancelRequested = true;
+            item.Cts.Cancel();
+            item.Status = UploadStatus.Canceled;
+        }
+        Changed?.Invoke();
     }
 
     private async Task<long> EnsureRemoteDirAsync(long parentId, string relativeDir, CancellationToken ct)

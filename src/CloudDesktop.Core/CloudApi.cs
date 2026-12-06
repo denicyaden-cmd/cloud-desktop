@@ -199,6 +199,67 @@ public sealed class CloudApi : IDisposable
 
     public Task<JsonElement> QuotaAsync(CancellationToken ct = default) => GetAsync("quota", ct: ct);
 
+    public async Task<JsonElement> PreviewAsync(long id, CancellationToken ct = default)
+    {
+        var data = await GetAsync("preview", new Dictionary<string, object?> { ["id"] = id }, ct);
+        return data.GetProperty("file");
+    }
+
+    public async Task<List<CloudFile>> BreadcrumbsAsync(long folderId, CancellationToken ct = default)
+    {
+        var data = await GetAsync("breadcrumbs", new Dictionary<string, object?> { ["folder_id"] = folderId }, ct);
+        if (!data.TryGetProperty("breadcrumbs", out var items)) return new();
+        return items.Deserialize<List<CloudFile>>(JsonOpts) ?? new();
+    }
+
+    public Task MoveAsync(IEnumerable<long> ids, long targetId, CancellationToken ct = default) =>
+        PostAsync("move", new Dictionary<string, object?> { ["ids"] = ids.ToArray(), ["target_id"] = targetId }, ct);
+
+    public Task CopyAsync(IEnumerable<long> ids, long targetId, CancellationToken ct = default) =>
+        PostAsync("copy", new Dictionary<string, object?> { ["ids"] = ids.ToArray(), ["target_id"] = targetId }, ct);
+
+    public Task TrashEmptyAsync(CancellationToken ct = default) => PostAsync("trash_empty", ct: ct);
+
+    public Task FavSetAsync(IEnumerable<long> ids, bool on, CancellationToken ct = default) =>
+        PostAsync("fav_set", new Dictionary<string, object?> { ["ids"] = ids.ToArray(), ["on"] = on ? 1 : 0 }, ct);
+
+    public async Task<List<CloudFile>> FavoritesAsync(CancellationToken ct = default)
+    {
+        var data = await GetAsync("favorites", ct: ct);
+        if (!data.TryGetProperty("items", out var items)) return new();
+        return items.Deserialize<List<CloudFile>>(JsonOpts) ?? new();
+    }
+
+    public async Task<List<CloudFile>> GalleryAsync(string kind = "media", CancellationToken ct = default)
+    {
+        var data = await GetAsync("gallery", new Dictionary<string, object?> { ["kind"] = kind }, ct);
+        if (!data.TryGetProperty("items", out var items)) return new();
+        return items.Deserialize<List<CloudFile>>(JsonOpts) ?? new();
+    }
+
+    public Task<JsonElement> ShareUsersAsync(long id, CancellationToken ct = default) =>
+        GetAsync("share_users", new Dictionary<string, object?> { ["id"] = id }, ct);
+
+    public Task<JsonElement> UsersListAsync(CancellationToken ct = default) =>
+        GetAsync("users_list", ct: ct);
+
+    public Task ShareUserSetAsync(long id, long userId, bool canWrite, CancellationToken ct = default) =>
+        PostAsync("share_user_set", new Dictionary<string, object?>
+        {
+            ["id"] = id,
+            ["user_id"] = userId,
+            ["on"] = 1,
+            ["can_write"] = canWrite ? 1 : 0,
+        }, ct);
+
+    public Task ShareUserRemoveAsync(long id, long userId, CancellationToken ct = default) =>
+        PostAsync("share_user_set", new Dictionary<string, object?>
+        {
+            ["id"] = id,
+            ["user_id"] = userId,
+            ["on"] = 0,
+        }, ct);
+
     public HttpClient Http => _http;
 
     public void Dispose() => _http.Dispose();

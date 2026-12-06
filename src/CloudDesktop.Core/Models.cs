@@ -19,6 +19,9 @@ public sealed class CloudFile
     [JsonPropertyName("shared")] public bool Shared { get; set; }
     [JsonPropertyName("shared_with_me")] public bool SharedWithMe { get; set; }
     [JsonPropertyName("can_write")] public bool CanWrite { get; set; }
+    [JsonPropertyName("owner")] public string? Owner { get; set; }
+    [JsonPropertyName("owner_name")] public string? OwnerName { get; set; }
+    [JsonPropertyName("kind")] public string? Kind { get; set; }
 }
 
 public sealed class ListResponse
